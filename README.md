@@ -138,7 +138,27 @@ This service has important limitations you should understand before deploying:
 
 4. **No physical measurement**: This is a *virtual* service. It is only as
    accurate as the D-Bus readings it aggregates. A dedicated physical DC meter
-   (e.g. a SmartShunt configured as "DC System") will always be more accurate.
+   (e.g. a SmartShunt configured as "DC System") is more accurate *when it can
+   see all of the load return current* -- which is a wiring question, not a
+   given:
+
+   - A Lynx Distributor is one continuous busbar, so there is no "end" to tap.
+     A physical meter needs a real break in the copper, with the battery,
+     chargers and Multi on one side and every DC load on the other.
+   - A SmartShunt measures on the negative side only. In a system whose DC
+     negative is bonded to the chassis or hull -- in many installations that
+     bond is inside the MultiPlus, on the source side of a load shunt -- any
+     load returning through the structure bypasses the shunt and is not
+     counted. The reading is then low by a fraction that varies with contact
+     resistance: wrong without looking wrong. A second negative-to-chassis
+     bond at a load panel defeats the measurement entirely.
+
+   This service is immune to that particular failure: it infers load from the
+   source/battery imbalance, so return paths are irrelevant to it and
+   chassis-return loads still appear in the battery current. Before swapping to
+   a physical meter, clamp the positive and then the negative of the intended
+   load feed under load. Equal magnitudes mean the return is fully through the
+   wire; any difference is current a shunt there would miss.
 
 5. **Single-system scope**: The service sees only the D-Bus of the device it
    runs on. It does not aggregate across multiple Venus OS installations or
@@ -156,6 +176,14 @@ This service has important limitations you should understand before deploying:
    with its own `DC_LOAD_COMPENSATION` feature enabled, disable that feature
    (`DC_LOAD_COMPENSATION = False` in its `config.ini`) to avoid conflicts.
    Only one service should publish `com.victronenergy.dcsystem.virtual`.
+
+   **If you later install a physical DC meter, disable this service.**
+   `dbus-systemcalc-py` sums `/Dc/0/Power` across *every*
+   `com.victronenergy.dcsystem` service on the bus -- "Look for dcsytem
+   devices, add them together" -- it does not pick one. This service does not
+   detect a physical DC meter and stand down, so running both reports roughly
+   double the real DC load and DVCC over-inflates the charge current limit by
+   that much. Run `disable.sh` when the hardware meter goes in.
 
 ## Installation
 
