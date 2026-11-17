@@ -63,35 +63,54 @@ dc_load = sum(all DC sources) − sum(battery power)
 
 ### Battery Power
 
-The service sums **V × I** across every `com.victronenergy.battery.*`
-service that publishes both `/Dc/0/Voltage` and `/Dc/0/Current`.  This
-catches the common monitor types — SmartShunts, BMV-712/700,
-Pylontech/BYD/Discover/etc. BMSes, and community drivers like
-`dbus-serialbattery` — without trying to guess the device type from
-its `ProductName` string.
+The battery term in `dc_load = sources − battery` is resolved in three
+tiers, first match wins:
+
+1. **Declared measurement graph.**  Battery services may publish
+   `/Measurement/{Kind,PhysicalDevice,PeerServices,LineAuthority}`
+   (see dbus-serialbattery PR #496) to say which physical pack they
+   observe and which peer service (typically a paired SmartShunt) is
+   best for line V/I.  The service counts **one representative per
+   pack** -- the line authority if it currently publishes V and I,
+   otherwise the declarer, otherwise another member -- so a BMS and its
+   shunt are never both counted.  The topology is cached and sticky:
+   once any graph has resolved, a transient bad read never drops a
+   pack, and the tiers below are never used again.  Battery services
+   outside every declared pack still contribute their own V × I.
+2. **systemcalc's `ActiveBatteryService`**, when no graph has ever
+   resolved.  This is usually an aggregator such as
+   [dbus-aggregate-batteries](https://github.com/TechBlueprints/dbus-aggregate-batteries)
+   that already resolves overlapping monitors, so it is the single
+   battery term.
+3. **Legacy sum.**  **V × I** across every
+   `com.victronenergy.battery.*` service that publishes both
+   `/Dc/0/Voltage` and `/Dc/0/Current`.  This catches the common
+   monitor types -- SmartShunts, BMV-712/700, Pylontech/BYD/Discover/etc.
+   BMSes, and community drivers like `dbus-serialbattery` -- without
+   guessing the device type from its `ProductName` string.
 
 A battery service that publishes voltage but no current (e.g. a
-SeeLevel BTP3 channel configured as a battery voltage gauge) is
-excluded from the sum.  Such a service can't contribute a meaningful
-V × I term, and silently treating its current as zero would pull the
-battery_power total toward zero and break DC-Load math everywhere
-downstream.
+SeeLevel BTP3 channel configured as a battery voltage gauge) never
+contributes.  Such a service can't supply a meaningful V × I term, and
+silently treating its current as zero would pull the battery_power
+total toward zero and break DC-Load math everywhere downstream.
 
-Aggregator services (name contains "aggregate") are also excluded so
-that `dbus-aggregate-batteries` and its constituent shunts don't
-get counted twice.
+Aggregator services (name contains "aggregate") are excluded from the
+sums so that `dbus-aggregate-batteries` and its constituent shunts
+don't get counted twice.
 
-**Overlap caveat**: if you have a SmartShunt AND a separate BMS both
-reporting the SAME battery bank as distinct services, both will be
-counted and you'll see roughly double the real battery power.  In
-that topology the right solution is to put `dbus-aggregate-batteries`
-in front of them so the overlap is resolved upstream, or use
-`/Settings/SystemSetup/BatteryService` to mark one as the primary
-battery service.
+**Overlap caveat**: the legacy sum (tier 3) cannot tell that a
+SmartShunt and a separate BMS observe the SAME battery bank; both are
+counted and you'll see roughly double the real battery power.  Avoid
+this by having the BMS driver declare `/Measurement/*` (tier 1), by
+putting `dbus-aggregate-batteries` in front of them and marking it the
+primary battery service in `/Settings/SystemSetup/BatteryService`
+(tier 2), or by renaming one service to contain "aggregate".
 
-Battery services whose D-Bus name contains `aggregate` are automatically
-excluded to prevent double-counting from services like
-[dbus-aggregate-batteries](https://github.com/TechBlueprints/dbus-aggregate-batteries).
+The log shows which tier is in use and what it counted: one
+`Battery term [graph|active|sum]: <services>` line is written at
+startup and again whenever the set of services forming the term
+changes.
 
 ### DC Bus Voltage
 
